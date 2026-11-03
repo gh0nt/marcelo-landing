@@ -70,10 +70,6 @@ export default async function RootLayout({
   return (
     <html lang={locale}>
       <head>
-        <link rel="icon" href="/marcelologo.svg" type="image/svg+xml" />
-        <link rel="shortcut icon" href="/marcelologo.svg" />
-        <link rel="apple-touch-icon" href="/marcelologo.svg" />
-        <link rel="icon" href="/favicon.ico" sizes="32x32" />
         <Script
           src="https://www.googletagmanager.com/gtag/js?id=AW-17918845093"
           strategy="afterInteractive"

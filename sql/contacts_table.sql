@@ -1,6 +1,8 @@
 -- Crear tabla para almacenar contactos
 -- Ejecutar este script en tu proyecto de Supabase
 
+BEGIN;
+
 CREATE TABLE IF NOT EXISTS contacts (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   name TEXT NOT NULL,
@@ -27,10 +29,10 @@ BEGIN
     NEW.updated_at = TIMEZONE('utc'::text, NOW());
     RETURN NEW;
 END;
-$$ language 'plpgsql';
+$$ language 'plpgsql' SET search_path = '';
 
 -- Crear trigger para actualizar updated_at automáticamente
-CREATE TRIGGER update_contacts_updated_at
+CREATE OR REPLACE TRIGGER update_contacts_updated_at
     BEFORE UPDATE ON contacts
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
@@ -38,18 +40,9 @@ CREATE TRIGGER update_contacts_updated_at
 -- Habilitar Row Level Security (RLS)
 ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
 
--- Crear políticas de seguridad
--- Solo permitir insertar desde la aplicación (usando service role)
-CREATE POLICY "Allow insert for service role" ON contacts
-  FOR INSERT WITH CHECK (true);
-
--- Permitir leer solo a usuarios autenticados o con service role
-CREATE POLICY "Allow read for authenticated users" ON contacts
-  FOR SELECT USING (auth.role() = 'authenticated' OR auth.role() = 'service_role');
-
--- Permitir actualizar solo a usuarios autenticados o con service role
-CREATE POLICY "Allow update for authenticated users" ON contacts
-  FOR UPDATE USING (auth.role() = 'authenticated' OR auth.role() = 'service_role');
+-- El formulario genera un enlace de WhatsApp y no necesita acceso a esta tabla.
+REVOKE ALL PRIVILEGES ON TABLE public.contacts FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.contacts TO service_role;
 
 -- Comentarios para documentación
 COMMENT ON TABLE contacts IS 'Tabla para almacenar mensajes de contacto del portfolio';
@@ -64,3 +57,5 @@ COMMENT ON COLUMN contacts.user_agent IS 'User agent del navegador';
 COMMENT ON COLUMN contacts.status IS 'Estado del contacto: pending, reviewed, replied';
 COMMENT ON COLUMN contacts.created_at IS 'Fecha y hora de creación del registro';
 COMMENT ON COLUMN contacts.updated_at IS 'Fecha y hora de última actualización del registro';
+
+COMMIT;

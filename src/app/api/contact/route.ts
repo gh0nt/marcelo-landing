@@ -1,102 +1,92 @@
+import { isIP } from "node:net";
 import { NextRequest, NextResponse } from "next/server";
-import z from "zod";
+import { z } from "zod";
 
-// Simple in-memory rate limiter map: key -> timestamp (ms)
-const RATE_LIMIT_TTL_MS = 60 * 1000; // 60 seconds
-const rateLimitMap = new Map<string, number>();
+const MAX_BODY_BYTES = 40 * 1024;
+const RATE_LIMIT_MS = 60_000;
+const MAX_RATE_LIMIT_KEYS = 4096;
+const expiresAt = new Map<string, number>();
 
-const contactSchema = z.object({
-  name: z.string().min(2).max(80),
-  email: z.string().email(),
-  subject: z.string().min(1),
-  message: z.string().min(5).max(5000),
-});
-
-function sanitize(input: string, maxLen = 5000) {
-  return input
-    .replace(/<\/?script[^>]*>/gi, "")
-    .replace(/<[^>]*>/g, "")
-    .replace(/[\u0000-\u001F\u007F]/g, "")
-    .trim()
-    .slice(0, maxLen);
+function textField(min: number, max: number) {
+  return z.string().max(max)
+    .transform((text) => text.replace(/<[^<>]*>|\p{Cc}/gu, "").trim())
+    .pipe(z.string().min(min));
 }
 
-function getClientIp(request: NextRequest) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  if (request.headers.get("x-real-ip")) return request.headers.get("x-real-ip");
-  // Type guard for custom 'ip' property
-  if (typeof (request as unknown) === "object" && request && "ip" in request) {
-    const ip = (request as { ip?: string }).ip;
-    if (ip) return ip;
+const contactSchema = z.object({
+  name: textField(2, 80),
+  email: z.string().trim().max(254).toLowerCase().pipe(z.email()),
+  subject: textField(1, 200),
+  message: textField(5, 5000),
+});
+
+// Count bytes from the stream as Content-Length is optional.
+async function readBody(request: NextRequest): Promise<Uint8Array | null> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return null;
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const buffer = new Uint8Array(MAX_BODY_BYTES);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return buffer.subarray(0, size);
+      if (value.byteLength > MAX_BODY_BYTES - size) {
+        await reader.cancel();
+        return null;
+      }
+      buffer.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
   }
-  return "unknown";
+}
+
+function isRateLimited(email: string, request: NextRequest) {
+  const now = Date.now();
+  for (const [key, expiry] of expiresAt) {
+    if (expiry > now) break;
+    expiresAt.delete(key);
+  }
+
+  const keys = [`email:${email}`];
+  // Only Vercel's ingress is known to overwrite this header.
+  const ip = process.env.VERCEL === "1" && request.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim();
+  if (ip && isIP(ip)) keys.push(`ip:${ip}`);
+  if (keys.some((key) => expiresAt.has(key)) || expiresAt.size + keys.length > MAX_RATE_LIMIT_KEYS) {
+    return true;
+  }
+  for (const key of keys) expiresAt.set(key, now + RATE_LIMIT_MS);
+  return false;
 }
 
 export async function POST(request: NextRequest) {
+  const bytes = await readBody(request);
+  if (!bytes) return NextResponse.json({ error: "Body too large" }, { status: 413 });
+
+  let body: unknown;
   try {
-    const body = await request.json().catch(() => null);
-    if (!body) {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
+    body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
-    // Validate with Zod
-    const parseResult = contactSchema.safeParse(body);
-    if (!parseResult.success) {
-      return NextResponse.json(
-        { error: parseResult.error.flatten() },
-        { status: 400 }
-      );
-    }
+  const result = contactSchema.safeParse(body);
+  if (!result.success) {
+    return NextResponse.json({ error: z.flattenError(result.error) }, { status: 400 });
+  }
 
-    // Sanitize inputs
-    const raw = parseResult.data;
-    const name = sanitize(raw.name, 80);
-    const email = sanitize(raw.email, 254).toLowerCase();
-    const subject = sanitize(raw.subject, 200);
-    const message = sanitize(raw.message, 5000);
-
-    const ip = getClientIp(request);
-
-    const now = Date.now();
-
-    // Rate limit by email or IP
-    const emailKey = `email:${email}`;
-    const ipKey = `ip:${ip}`;
-
-    const emailLast = rateLimitMap.get(emailKey) || 0;
-    const ipLast = rateLimitMap.get(ipKey) || 0;
-
-    if (
-      now - emailLast < RATE_LIMIT_TTL_MS ||
-      now - ipLast < RATE_LIMIT_TTL_MS
-    ) {
-      return NextResponse.json(
-        { error: "Too many submissions. Please wait a moment." },
-        { status: 429 }
-      );
-    }
-
-    // Set rate limit timestamps
-    rateLimitMap.set(emailKey, now);
-    rateLimitMap.set(ipKey, now);
-
-    // Build WhatsApp message
-    const whatsappText = `📩 Nuevo mensaje desde la Landing Page\n\n👤 Nombre: ${name}\n📧 Email: ${email}\n🧩 Tipo de proyecto: ${subject}\n💬 Mensaje:\n${message}\n\nPor favor, responde al cliente lo antes posible.`;
-
-    const encodedMessage = encodeURIComponent(whatsappText);
-    const phone = "573115315662";
-    const url = `https://wa.me/${phone}?text=${encodedMessage}`;
-
+  const { name, email, subject, message } = result.data;
+  if (isRateLimited(email, request)) {
     return NextResponse.json(
-      { success: true, redirectUrl: url },
-      { status: 200 }
-    );
-  } catch (err) {
-    console.error("Contact API error:", err);
-    return NextResponse.json(
-      { error: "Unexpected server error" },
-      { status: 500 }
+      { error: "Too many submissions. Please wait a moment." },
+      { status: 429, headers: { "Retry-After": String(RATE_LIMIT_MS / 1000) } },
     );
   }
+
+  const whatsappText = `📩 Nuevo mensaje desde la Landing Page\n\n👤 Nombre: ${name}\n📧 Email: ${email}\n🧩 Tipo de proyecto: ${subject}\n💬 Mensaje:\n${message}\n\nPor favor, responde al cliente lo antes posible.`;
+  const url = new URL("https://wa.me/573115315662");
+  url.searchParams.set("text", whatsappText);
+  return NextResponse.json({ success: true, redirectUrl: url.href });
 }

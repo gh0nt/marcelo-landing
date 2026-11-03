@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+.linkedin-icon {
+  width: 1rem;
+  height: 1rem;
+  background-color: currentColor;
+  mask: url("/contact/linkedin.svg") center / contain no-repeat;
+}
+
 :root {
   --background: #d7ba7b;
   --foreground: #1f2a2b;

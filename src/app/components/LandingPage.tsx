@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Linkedin, Mail } from "lucide-react";
+import { ArrowUpRight, Mail } from "lucide-react";
 
 const HERO_PHRASES = [
   "builds systems that convert",
@@ -243,7 +243,7 @@ export default function LandingPage() {
                   transition: "color 1000ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
               >
-                <Linkedin className="h-4 w-4" />
+                <span aria-hidden="true" className="linkedin-icon" />
               </Link>
             </div>
           </header>

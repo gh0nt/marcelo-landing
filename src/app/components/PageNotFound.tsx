@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Linkedin, Mail } from "lucide-react";
+import { Mail } from "lucide-react";
 
 type PageNotFoundProps = {
   homeHref: string;
@@ -38,7 +38,7 @@ export default function PageNotFound({ homeHref }: PageNotFoundProps) {
               aria-label="Marcelo on LinkedIn"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#d4b483] transition-colors duration-300 hover:bg-[#f4e8d0]/8 hover:text-[#f4e8d0]"
             >
-              <Linkedin className="h-4 w-4" />
+              <span aria-hidden="true" className="linkedin-icon" />
             </Link>
           </div>
         </header>
